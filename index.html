@@ -894,6 +894,19 @@
       white-space: pre;
       overflow-x: auto;
     }
+
+    .matrix-empty {
+      grid-column: 1 / -1;
+      padding: 36px 16px;
+      text-align: center;
+      color: var(--fg-muted);
+      font-size: 13px;
+    }
+
+    .matrix-val.is-muted {
+      color: var(--fg-muted);
+    }
+
     .site-footer {
       border-top: 1px solid var(--border);
       padding: 14px 20px;
@@ -956,6 +969,9 @@
       .swap-wrap {
         display: flex;
         justify-content: center;
+      }
+      #swap-btn svg {
+        transform: rotate(90deg);
       }
       .matrix-grid {
         grid-template-columns: 1fr;
@@ -1161,7 +1177,8 @@
             </label>
             <div class="pane-actions">
               <button type="button" id="copy-btn" class="btn btn-sm btn-primary">
-                <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                <svg id="copy-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                <svg id="check-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" hidden><polyline points="20 6 9 17 4 12"></polyline></svg>
                 <span id="copy-btn-label">Copy</span>
               </button>
               <button type="button" id="save-txt-btn" class="btn btn-sm">
@@ -4271,6 +4288,8 @@
     const clearBtn = document.getElementById('clear-btn');
     const copyBtn = document.getElementById('copy-btn');
     const copyBtnLabel = document.getElementById('copy-btn-label');
+    const copyIcon = document.getElementById('copy-icon');
+    const checkIcon = document.getElementById('check-icon');
     const saveTxtBtn = document.getElementById('save-txt-btn');
     const saveBinBtn = document.getElementById('save-bin-btn');
 
@@ -4354,6 +4373,9 @@
       caseOpt.hidden = !toFmt.usesCase;
       customDelimiterInput.hidden = delimiterSelect.value !== 'custom';
       swapBtn.disabled = !toFmt.bidirectional;
+      swapBtn.title = toFmt.bidirectional
+        ? 'Swap formats (Ctrl/Cmd + Shift + S)'
+        : `Cannot swap: ${toFmt.name} is one-way`;
 
       inputPaneLabel.textContent = fromFmt.name;
       outputPaneLabel.textContent = toFmt.name;
@@ -4395,7 +4417,9 @@
         inputArea.removeAttribute('aria-invalid');
         inputStats.textContent = formatStats(raw, res.bytes);
         outputStats.textContent = `${Array.from(res.output).length.toLocaleString()} chars · ${res.bytes.length.toLocaleString()} bytes · ${(res.bytes.length * 8).toLocaleString()} bits`;
-        if (raw.length > 0 && res.output.length > 0) {
+        if (toSelect.value === 'zero-width' && res.output.length > 0) {
+          ratioStats.textContent = `${res.output.length.toLocaleString()} invisible chars`;
+        } else if (raw.length > 0 && res.output.length > 0) {
           const ratio = (res.output.length / raw.length).toFixed(2);
           ratioStats.textContent = `${ratio}× length`;
         } else {
@@ -4531,7 +4555,17 @@
       );
       matrixCount.textContent = `${matched.length} of ${FORMATS.length} formats`;
 
+      if (matched.length === 0) {
+        matrixGrid.innerHTML = '';
+        const empty = document.createElement('div');
+        empty.className = 'matrix-empty';
+        empty.textContent = `No formats match "${matrixFilter.value.trim()}". Press Esc to clear.`;
+        matrixGrid.appendChild(empty);
+        return;
+      }
+
       const frag = document.createDocumentFragment();
+      const preFormats = new Set(['hexdump', 'uuencode', 'xxencode', 'pem-block', 'base64-mime', 'intel-hex', 'srec', 'yaml-binary']);
       for (const fmt of matched) {
         let val = '';
         try {
@@ -4561,18 +4595,22 @@
         btn.addEventListener('click', () => {
           copyToClipboard(val).then(() => {
             btn.textContent = 'Copied';
+            btn.classList.add('btn-primary');
             announce(`Copied ${fmt.name}`);
-            setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+            setTimeout(() => {
+              btn.textContent = 'Copy';
+              btn.classList.remove('btn-primary');
+            }, 1200);
           });
         });
 
         head.appendChild(nameWrap);
         head.appendChild(btn);
 
-        const preFormats = new Set(['hexdump', 'uuencode', 'xxencode', 'pem-block', 'base64-mime', 'intel-hex', 'srec', 'yaml-binary']);
         const pre = document.createElement('pre');
-        pre.className = 'matrix-val scroller' + (preFormats.has(fmt.id) ? ' is-pre' : '');
-        pre.textContent = val || '—';
+        const isZeroWidth = fmt.id === 'zero-width' && val.length > 0;
+        pre.className = 'matrix-val scroller' + (preFormats.has(fmt.id) ? ' is-pre' : '') + (isZeroWidth ? ' is-muted' : '');
+        pre.textContent = isZeroWidth ? `[${val.length} invisible zero-width chars — click Copy]` : (val || '—');
 
         row.appendChild(head);
         row.appendChild(pre);
@@ -4696,9 +4734,15 @@
       if (!outputArea.value) return;
       copyToClipboard(outputArea.value).then(() => {
         copyBtnLabel.textContent = 'Copied';
+        copyIcon.hidden = true;
+        checkIcon.hidden = false;
         announce('Output copied to clipboard');
         clearTimeout(copyResetTimer);
-        copyResetTimer = setTimeout(() => { copyBtnLabel.textContent = 'Copy'; }, 1400);
+        copyResetTimer = setTimeout(() => {
+          copyBtnLabel.textContent = 'Copy';
+          copyIcon.hidden = false;
+          checkIcon.hidden = true;
+        }, 1400);
       });
     });
 
@@ -4809,6 +4853,12 @@
     matrixInput.addEventListener('input', renderMatrix);
     matrixFromSelect.addEventListener('change', renderMatrix);
     matrixFilter.addEventListener('input', renderMatrix);
+    matrixFilter.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && matrixFilter.value) {
+        matrixFilter.value = '';
+        renderMatrix();
+      }
+    });
 
     toggleInspectorBtn.addEventListener('click', () => {
       const open = byteInspector.hidden;
