@@ -1,0 +1,17 @@
+cff-version: 1.2.0
+type: software
+message: "If you use text2others in research, benchmarks, or production documentation, please cite it as below."
+title: "text2others"
+abstract: "Air-gapped single-file universal text and binary data converter (66 formats)"
+authors:
+  - family-names: "Salmi"
+    given-names: "Fabrizio"
+    alias: "fabriziosalmi"
+repository-code: "https://github.com/fabriziosalmi/text2others"
+url: "https://github.com/fabriziosalmi/text2others"
+license: "MIT"
+version: "1.0.0"
+date-released: "2026-12-07"
+keywords:
+  - "html"
+  - "open-source"
