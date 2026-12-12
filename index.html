@@ -4601,6 +4601,12 @@
               btn.textContent = 'Copy';
               btn.classList.remove('btn-primary');
             }, 1200);
+          }, () => {
+            btn.textContent = 'Copy failed';
+            announce(`Could not copy ${fmt.name}. Select the value and copy it manually.`);
+            setTimeout(() => {
+              btn.textContent = 'Copy';
+            }, 2400);
           });
         });
 
@@ -4631,8 +4637,13 @@
       tmp.style.opacity = '0';
       document.body.appendChild(tmp);
       tmp.select();
-      document.execCommand('copy');
-      document.body.removeChild(tmp);
+      let copied = false;
+      try {
+        copied = document.execCommand('copy');
+      } finally {
+        document.body.removeChild(tmp);
+      }
+      if (!copied) throw new Error('The browser refused to copy to the clipboard.');
     }
 
     function downloadBlob(blob, filename) {
@@ -4743,6 +4754,15 @@
           copyIcon.hidden = false;
           checkIcon.hidden = true;
         }, 1400);
+      }, () => {
+        copyBtnLabel.textContent = 'Copy failed';
+        copyIcon.hidden = false;
+        checkIcon.hidden = true;
+        announce('Could not copy the output. Select it and copy it manually.');
+        clearTimeout(copyResetTimer);
+        copyResetTimer = setTimeout(() => {
+          copyBtnLabel.textContent = 'Copy';
+        }, 2400);
       });
     });
 
