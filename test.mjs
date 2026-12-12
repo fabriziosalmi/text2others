@@ -44,7 +44,7 @@ const sandbox = {
 sandbox.window = sandbox;
 vm.runInNewContext(match[1], sandbox);
 
-const { FORMATS, FORMAT_MAP, convert } = sandbox.Text2OthersEngine;
+const { FORMATS, FORMAT_MAP, convert, inspectBytes, stringToBytes } = sandbox.Text2OthersEngine;
 assert.equal(FORMATS.length, 100, `Expected 100 formats, got ${FORMATS.length}`);
 console.log(`[PASS] Engine loaded: ${FORMATS.length} formats (${FORMATS.filter(f => f.bidirectional).length} bidirectional, ${FORMATS.filter(f => !f.bidirectional).length} hashes/checksums)`);
 
@@ -203,3 +203,35 @@ const srec = convert('Hello', 'text', 'srec').output;
 assert.throws(() => convert(srec.replace('4865', '4866'), 'srec', 'text'), /checksum/);
 
 console.log('[PASS] All 12 negative / checksum tamper checks passed');
+
+// 6. Byte inspector units point at the real bytes
+const units = (bytes, encoding) => Array.from(inspectBytes(bytes, encoding), u => ({ ...u }));
+const unitBytes = (bytes, encoding) => units(bytes, encoding).map(u =>
+  Array.from(bytes.subarray(u.start, u.start + u.length), b => b.toString(16).padStart(2, '0')).join(' '));
+
+const ffA = convert('ff 41', 'hex', 'text').bytes;
+assert.deepEqual(unitBytes(ffA, 'utf-8'), ['ff', '41'], 'Inspector must show ff and 41 for invalid UTF-8');
+assert.deepEqual(units(ffA, 'utf-8').map(u => [u.cp, u.valid]), [[0xfffd, false], [0x41, true]]);
+
+const cut = stringToBytes('a'.repeat(255) + 'é', 'utf-8').subarray(0, 256);
+const cutUnits = unitBytes(cut, 'utf-8');
+assert.equal(cutUnits.length, 256);
+assert.equal(cutUnits[255], 'c3', 'A character cut by the display limit must show only its bytes in the data');
+
+for (const bad of [[0xc0, 0x80], [0xe0, 0x80, 0x80], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe2, 0x82], [0x80]]) {
+  const bytes = new Uint8Array(bad);
+  const badUnits = units(bytes, 'utf-8');
+  assert.ok(badUnits.every(u => !u.valid && u.length === 1), `Invalid sequence ${bad} must be split into single bytes`);
+  assert.equal(badUnits.reduce((sum, u) => sum + u.length, 0), bytes.length);
+}
+
+// Valid text is grouped exactly like decoding and re-encoding each character
+for (const [text, encoding] of [['café 😀', 'utf-8'], ['日本語 & €100\n', 'utf-8'], ['Hello', 'ascii'], ['café ÿ', 'iso-8859-1']]) {
+  const bytes = stringToBytes(text, encoding);
+  const expected = Array.from(text, ch => Array.from(stringToBytes(ch, encoding), b => b.toString(16).padStart(2, '0')).join(' '));
+  assert.deepEqual(unitBytes(bytes, encoding), expected, `Inspector grouping changed for valid ${encoding} text "${text}"`);
+  assert.deepEqual(units(bytes, encoding).map(u => u.cp), Array.from(text, ch => ch.codePointAt(0)));
+}
+
+assert.deepEqual(unitBytes(new Uint8Array([0x41, 0xc1]), 'ascii'), ['41', 'c1'], 'ASCII inspector must show the real byte');
+console.log('[PASS] Byte inspector shows only bytes present in the data');
