@@ -4218,6 +4218,62 @@
 
     const FORMAT_MAP = Object.fromEntries(FORMATS.map(f => [f.id, f]));
 
+    // Split bytes into the units shown by the byte inspector: one entry per
+    // decoded character, each pointing at the exact bytes it came from.
+    // Bytes that are not part of a valid sequence (or a sequence cut short)
+    // become single-byte entries with valid=false and cp=U+FFFD, so the
+    // inspector never shows bytes that are not in the data.
+    function inspectBytes(bytes, encoding) {
+      const units = [];
+      const n = bytes ? bytes.length : 0;
+      if (encoding === 'iso-8859-1') {
+        for (let i = 0; i < n; i++) units.push({ start: i, length: 1, cp: bytes[i], valid: true });
+        return units;
+      }
+      if (encoding === 'ascii') {
+        for (let i = 0; i < n; i++) {
+          const b = bytes[i];
+          units.push(b < 0x80
+            ? { start: i, length: 1, cp: b, valid: true }
+            : { start: i, length: 1, cp: 0xfffd, valid: false });
+        }
+        return units;
+      }
+      let i = 0;
+      while (i < n) {
+        const b0 = bytes[i];
+        let len = 0;
+        let lo = 0x80;
+        let hi = 0xbf;
+        let cp = 0;
+        if (b0 < 0x80) { len = 1; cp = b0; }
+        else if (b0 >= 0xc2 && b0 <= 0xdf) { len = 2; cp = b0 & 0x1f; }
+        else if (b0 >= 0xe0 && b0 <= 0xef) {
+          len = 3; cp = b0 & 0x0f;
+          if (b0 === 0xe0) lo = 0xa0;
+          if (b0 === 0xed) hi = 0x9f;
+        } else if (b0 >= 0xf0 && b0 <= 0xf4) {
+          len = 4; cp = b0 & 0x07;
+          if (b0 === 0xf0) lo = 0x90;
+          if (b0 === 0xf4) hi = 0x8f;
+        }
+        let ok = len > 0 && i + len <= n;
+        for (let k = 1; ok && k < len; k++) {
+          const b = bytes[i + k];
+          if (b < (k === 1 ? lo : 0x80) || b > (k === 1 ? hi : 0xbf)) ok = false;
+          else cp = (cp << 6) | (b & 0x3f);
+        }
+        if (ok) {
+          units.push({ start: i, length: len, cp, valid: true });
+          i += len;
+        } else {
+          units.push({ start: i, length: 1, cp: 0xfffd, valid: false });
+          i += 1;
+        }
+      }
+      return units;
+    }
+
     function convert(input, fromId, toId, options) {
       const opts = Object.assign({
         encoding: 'utf-8',
@@ -4245,6 +4301,7 @@
       FORMAT_MAP,
       stringToBytes,
       bytesToString,
+      inspectBytes,
       convert
     };
   })(typeof window !== 'undefined' ? window : globalThis);
@@ -4254,7 +4311,7 @@
   (function () {
     'use strict';
 
-    const { FORMATS, FORMAT_MAP, stringToBytes, bytesToString, convert } = window.Text2OthersEngine;
+    const { FORMATS, FORMAT_MAP, stringToBytes, bytesToString, inspectBytes, convert } = window.Text2OthersEngine;
 
     // DOM Elements
     const fromSelect = document.getElementById('from-format');
@@ -4460,21 +4517,17 @@
         return;
       }
 
-      // Group by Unicode character when decoding UTF-8/ASCII/Latin-1 cleanly
-      const decodedStr = bytesToString(slice, encoding);
+      // Group by Unicode character for UTF-8/ASCII/Latin-1, using the actual
+      // bytes of each character (invalid bytes get a row of their own)
       const frag = document.createDocumentFragment();
 
       if (encoding === 'utf-8' || encoding === 'ascii' || encoding === 'iso-8859-1') {
-        let byteOffset = 0;
         let charIdx = 0;
-        for (const ch of decodedStr) {
-          let chBytes;
-          try {
-            chBytes = stringToBytes(ch, encoding);
-          } catch {
-            chBytes = new Uint8Array([slice[byteOffset] ?? 0]);
-          }
-          const cp = ch.codePointAt(0);
+        for (const unit of inspectBytes(slice, encoding)) {
+          const chBytes = slice.subarray(unit.start, unit.start + unit.length);
+          const cp = unit.cp;
+          const ch = String.fromCodePoint(cp);
+          const byteOffset = unit.start;
           const tr = document.createElement('tr');
           const endByte = byteOffset + chBytes.length;
           if (highlightedRange && byteOffset < highlightedRange.endByte && endByte > highlightedRange.startByte) {
@@ -4497,7 +4550,6 @@
           `;
           tr.querySelector('.char-cell').textContent = printable;
           frag.appendChild(tr);
-          byteOffset = endByte;
           charIdx++;
         }
       } else {
